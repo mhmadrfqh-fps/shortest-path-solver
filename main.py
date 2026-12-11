@@ -8,8 +8,11 @@ Method: Dijkstra with a binary heap and exact integers, run once per
 distinct query source, stopping as soon as every target asked from that
 source is settled. When few sources ask few targets on a large graph,
 each pair is instead solved with bidirectional Dijkstra on the reversed
-graph, which explores far less. Queries are grouped by source and
-de-duplicated by (s, t); s == t answers 0 without any search.
+graph, which explores far less. When every edge weight is tiny
+(max weight <= 2) and the distance range is bounded, Dial's bucket
+Dijkstra replaces the heap (no heap pushes/pops, just list appends).
+Queries are grouped by source and de-duplicated by (s, t); s == t
+answers 0 without any search.
 """
 
 import os
@@ -62,6 +65,53 @@ def bidir(s, t, adj, radj, n):
                     if df[v] != INF and nd + df[v] < mu:
                         mu = nd + df[v]
     return -1 if mu == INF else mu
+
+
+def _dial(s, tmap, adj, n, answers):
+    """Dial's bucket Dijkstra for tiny integer weights (max edge weight <= 2).
+
+    Buckets indexed by exact distance; scanned in increasing order, so the
+    first time a node is popped from its bucket its distance is final.
+    No heap: every relaxation is a list append, every pop a list pop.
+    Only called when max_w * n is bounded (see the gate in main), so the
+    bucket scan stays short; otherwise the heap path is used.
+    """
+    dist = [INF] * n
+    is_t = bytearray(n)
+    for t in tmap:
+        is_t[t] = 1
+    remaining = len(tmap)
+    dist[s] = 0
+    buckets = [[s]]
+    cur = 0
+    nb = 1
+    while cur < nb:
+        bk = buckets[cur]
+        while bk:
+            u = bk.pop()
+            if dist[u] != cur:
+                continue
+            if is_t[u]:
+                remaining -= 1
+                if remaining == 0:
+                    for t, idxs in tmap.items():
+                        a = str(dist[t]) if dist[t] != INF else "-1"
+                        for i in idxs:
+                            answers[i] = a
+                    return
+            for v, w in adj[u]:
+                nd = cur + w
+                if nd < dist[v]:
+                    dist[v] = nd
+                    while nb <= nd:
+                        buckets.append([])
+                        nb += 1
+                    buckets[nd].append(v)
+        cur += 1
+    for t, idxs in tmap.items():
+        a = str(dist[t]) if dist[t] != INF else "-1"
+        for i in idxs:
+            answers[i] = a
 
 
 def main():
@@ -118,6 +168,7 @@ def main():
         )
         adj = [[] for _ in range(n)]
         radj = [[] for _ in range(n)] if use_bidir else None
+        max_w = 0
         p = 3
         if radj is not None:
             for _ in range(m):
@@ -127,9 +178,13 @@ def main():
                 p += 3
                 adj[u].append((v, w))
                 radj[v].append((u, w))
+                if w > max_w:
+                    max_w = w
         else:
             for _ in range(m):
                 adj[nums[p]].append((nums[p + 1], nums[p + 2]))
+                if nums[p + 2] > max_w:
+                    max_w = nums[p + 2]
                 p += 3
 
         push = heappush
@@ -141,6 +196,9 @@ def main():
                     a = bidir(s, t, adj, radj, n)
                     for i in idxs:
                         answers[i] = str(a)
+                continue
+            if max_w <= 2 and max_w * n <= 200000:
+                _dial(s, tmap, adj, n, answers)
                 continue
             dist = [INF] * n
             targets = set(tmap)
